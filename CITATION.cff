@@ -3,9 +3,7 @@ message: "If you use this code or data, please cite the article (preferred-citat
 title: "pfos-giant-anteaters: data and R code for isomer-resolved PFOS in serum of wild giant anteaters"
 version: 1.0.0
 date-released: 2026-12-12
-license:
-  - MIT
-  - CC-BY-4.0
+license: MIT
 repository-code: "https://github.com/gocdata/pfos-giant-anteaters"
 keywords:
   - Stockholm Convention

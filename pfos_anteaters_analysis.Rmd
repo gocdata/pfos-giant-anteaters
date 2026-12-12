@@ -1,0 +1,1115 @@
+---
+title: "Isomer-resolved PFOS in serum of wild giant anteaters — analyses of the article and Supporting Information"
+subtitle: "Oliveira-Carvalho et al., Environmental Science & Technology Letters, doi:10.1021/acs.estlett.6c01141"
+output:
+  html_document:
+    toc: true
+    toc_depth: 3
+    df_print: paged
+---
+
+This file reproduces every number, table and figure of the article (section 2)
+and of the Supporting Information (SI; section 3), in the order in which they
+appear. To run it, open the repository folder in RStudio and click *Knit*, or run
+`rmarkdown::render("pfos_anteaters_analysis.Rmd", output_dir = "output")`.
+
+Tables are written to `output/tables/` (CSV, full precision) and figures to
+`output/figures/` (PNG at 300 dpi and vector PDF).
+
+# 0 Packages, settings and functions
+
+```{r setup, message=FALSE, warning=FALSE}
+knitr::opts_chunk$set(message = FALSE, warning = FALSE)
+
+#Loading packages
+library(tidyverse)
+library(patchwork)
+library(glmmTMB)
+library(lmerTest)      #loads lme4 and adds Satterthwaite tests
+library(broom.mixed)
+library(vegan)
+library(mgcv)          #tw() needs mgcv attached
+library(here)          #after tidyverse, because lubridate also has a here()
+
+#Output folders
+TAB <- here("output", "tables")
+FIG <- here("output", "figures")
+dir.create(TAB, recursive = TRUE, showWarnings = FALSE)
+dir.create(FIG, recursive = TRUE, showWarnings = FALSE)
+
+#General settings
+SERUM_DENSITY <- 1.02      # g mL-1 (Trudnowski & Rico 1974)
+SEED          <- 20261003  # seed of the permutation test
+N_PERM        <- 9999      # permutations
+Z975 <- qnorm(0.975)
+
+#Isomers in the order of Table 1
+ISOMERS <- c("L_PFOS_ng_mL", "PFOS_6m_ng_mL", "PFOS_5m_ng_mL",
+             "PFOS_3m_ng_mL", "PFOS_4m_ng_mL")
+LABELS  <- c(L_PFOS_ng_mL = "L-PFOS", PFOS_6m_ng_mL = "6m-PFOS",
+             PFOS_5m_ng_mL = "5m-PFOS", PFOS_3m_ng_mL = "3m-PFOS",
+             PFOS_4m_ng_mL = "4m-PFOS")
+DW      <- c(L_PFOS_ng_mL = "L_PFOS_ng_g_dw", PFOS_6m_ng_mL = "PFOS_6m_ng_g_dw",
+             PFOS_5m_ng_mL = "PFOS_5m_ng_g_dw", PFOS_3m_ng_mL = "PFOS_3m_ng_g_dw",
+             PFOS_4m_ng_mL = "PFOS_4m_ng_g_dw")
+TERM_NAMES <- c(
+  plantation_use = "Eucalyptus plantation use (recorded vs not)",
+  plantation_ordinal = "Eucalyptus plantation use (per field category, 0-3)",
+  year_c = "Sampling year (per year)", male = "Sex (male vs female)",
+  adult = "Age class (adult vs immature)", body_mass_kg = "Body mass (per kg)",
+  pct10 = "Eucalyptus plantations in home range (per 10 percentage points)",
+  log1p_pct = "Eucalyptus plantations in home range, log(1 + %)")
+MAIN <- c("plantation_use", "year_c", "male", "adult")   #terms of the main model
+
+#Tables at full precision (rounding is left to the manuscript)
+write_tab <- function(x, name) {
+  write_csv(x, file.path(TAB, name), na = "")
+  invisible(x)
+}
+#Each figure is saved as PNG (300 dpi) and as vector PDF with embedded fonts
+#(for publication); plotmath symbols (Sigma) use the same font
+save_fig <- function(plot, name, width, height) {
+  sym <- grDevices::cairoSymbolFont(FONT, usePUA = FALSE)
+  ggsave(file.path(FIG, paste0(name, ".png")), plot, width = width, height = height,
+         device = function(filename, ...)
+           grDevices::png(filename, width = width, height = height, units = "in", res = 300,
+                          type = "cairo", bg = "white", symbolfamily = sym))
+  ggsave(file.path(FIG, paste0(name, ".pdf")), plot, width = width, height = height,
+         device = function(...) grDevices::cairo_pdf(..., symbolfamily = sym))
+}
+```
+
+## Model functions
+
+```{r model-functions}
+#Wald table on the log scale (z statistic)
+wald_table <- function(est, se) {
+  tibble(term = names(est), beta = unname(est), se = unname(se),
+         exp_beta = exp(beta), ci_low = exp(beta - Z975 * se),
+         ci_high = exp(beta + Z975 * se), p = 2 * pnorm(-abs(beta / se)))
+}
+
+#Gamma GLMM, log link, random intercept per individual. glmmTMB integrates the
+#random effect by the Laplace approximation (nlminb optimizer); Wald CI and p.
+#glmmTMB parameterizes the Gamma by sigma = CV = 1/sqrt(shape).
+fit_gamma_glmm <- function(data, terms, response = "sum_PFOS", group = "animal_id",
+                           start = NULL) {
+  fml <- reformulate(c(terms, sprintf("(1 | %s)", group)), response = response)
+  m <- glmmTMB(fml, data = data, family = Gamma(link = "log"), start = start)
+  td <- tidy(m, effects = "fixed", conf.int = FALSE)
+  tab <- wald_table(setNames(td$estimate, td$term), td$std.error)
+  list(model = m, table = tab,
+       re_var = as.numeric(VarCorr(m)$cond[[group]]),
+       shape = 1 / sigma(m)^2, loglik = as.numeric(logLik(m)),
+       n = nrow(data), n_ind = n_distinct(data[[group]]))
+}
+
+#Gamma GLM, log link, no random effect. The dispersion is estimated (Pearson),
+#so CI and p use the t distribution with the residual degrees of freedom, as in
+#summary.glm()
+fit_gamma_glm <- function(data, terms, response = "sum_PFOS") {
+  m <- glm(reformulate(terms, response = response), data = data,
+           family = Gamma(link = "log"), control = glm.control(epsilon = 1e-14, maxit = 200))
+  cf <- summary(m)$coefficients
+  dfr <- df.residual(m); qt975 <- qt(0.975, dfr)
+  tab <- tibble(term = rownames(cf), beta = cf[, "Estimate"], se = cf[, "Std. Error"],
+                exp_beta = exp(beta), ci_low = exp(beta - qt975 * se),
+                ci_high = exp(beta + qt975 * se), p = unname(cf[, "Pr(>|t|)"]), df = dfr)
+  tab$term[tab$term == "(Intercept)"] <- "const"
+  list(model = m, table = tab)
+}
+
+#Mann-Whitney test with the individual as the unit: each animal contributes the
+#mean of its samples (the grouping variable must be constant within animals).
+#Normal approximation with continuity correction.
+mw_ind <- function(data, value, group) {
+  ind <- data %>% group_by(animal_id) %>%
+    summarise(v = mean(.data[[value]]), g = first(.data[[group]]),
+              const = n_distinct(.data[[group]]) == 1, .groups = "drop")
+  stopifnot(all(ind$const))
+  t_ <- wilcox.test(ind$v[ind$g == 1], ind$v[ind$g == 0], exact = FALSE, correct = TRUE)
+  c(n_ind_1 = sum(ind$g == 1), n_ind_0 = sum(ind$g == 0), p = t_$p.value)
+}
+
+tidy_terms <- function(tab, model, n, n_ind, re_var = NA_real_) {
+  tab %>%
+    filter(term != "(Intercept)") %>%
+    mutate(term = coalesce(TERM_NAMES[term], term)) %>%
+    mutate(model = model, .before = 1) %>%
+    mutate(n_samples = n, n_individuals = n_ind, re_variance = re_var)
+}
+
+#Linear mixed model (REML), random intercept per individual; p values from
+#t tests with Satterthwaite degrees of freedom (lmerTest)
+fit_lmm <- function(data, rhs, response = "logit_L", group = "animal_id") {
+  fml <- as.formula(sprintf("%s ~ %s + (1 | %s)", response, rhs, group))
+  m <- lmerTest::lmer(fml, data = data, REML = TRUE)
+  cf <- summary(m)$coefficients
+  tab <- tibble(term = rownames(cf), beta = cf[, "Estimate"], se = cf[, "Std. Error"],
+                df = cf[, "df"], p = unname(cf[, "Pr(>|t|)"]))
+  tab$term[tab$term == "(Intercept)"] <- "Intercept"
+  list(model = m, table = tab)
+}
+lmm_coef <- function(fit, term) fit$table$beta[fit$table$term == term]
+
+#Same GLMM by non-adaptive Gauss-Hermite quadrature, used to check the accuracy
+#of the Laplace approximation (Section S7)
+gamma_glmm_gh <- function(data, terms, response = "sum_PFOS", group = "animal_id",
+                          nodes = 100) {
+  y <- data[[response]]
+  X <- cbind(1, as.matrix(data[terms]))
+  g <- match(data[[group]], unique(data[[group]]))
+  G <- max(g); p <- ncol(X)
+  gq <- statmod::gauss.quad(nodes, kind = "hermite")
+  logw <- log(gq$weights / sqrt(pi))
+  nll <- function(th) {
+    b <- th[1:p]; k <- exp(th[p + 1]); s <- exp(th[p + 2])
+    mu <- exp(outer(drop(X %*% b), sqrt(2) * s * gq$nodes, `+`))
+    ld <- k * log(k / mu) + (k - 1) * log(y) - k * y / mu - lgamma(k)
+    per <- rowsum(ld, g, reorder = FALSE)
+    mx <- apply(per + rep(logw, each = G), 1, max)
+    -sum(mx + log(rowSums(exp(per + rep(logw, each = G) - mx))))
+  }
+  glm0 <- glm(reformulate(terms, response = response), data = data, family = Gamma("log"))
+  disp <- sum(residuals(glm0, type = "pearson")^2) / df.residual(glm0)
+  start <- c(coef(glm0), log(1 / disp), log(0.8))
+  o <- optim(start, nll, method = "BFGS", control = list(reltol = 1e-14, maxit = 5000))
+  o <- optim(o$par, nll, method = "Nelder-Mead", control = list(reltol = 1e-14, maxit = 20000))
+  o <- optim(o$par, nll, method = "BFGS", control = list(reltol = 1e-15, maxit = 5000))
+  hess <- function(fun, x, eps = 1e-4) {
+    n <- length(x); H <- matrix(0, n, n); h <- eps * pmax(1, abs(x))
+    for (i in 1:n) for (j in i:n) {
+      e_i <- e_j <- numeric(n); e_i[i] <- h[i]; e_j[j] <- h[j]
+      H[i, j] <- H[j, i] <- (fun(x + e_i + e_j) - fun(x + e_i - e_j) -
+                               fun(x - e_i + e_j) + fun(x - e_i - e_j)) / (4 * h[i] * h[j])
+    }
+    H
+  }
+  se <- sqrt(diag(solve(hess(nll, o$par))))[1:p]
+  est <- setNames(o$par[1:p], c("(Intercept)", terms))
+  list(table = wald_table(est, se), re_var = exp(2 * o$par[p + 2]),
+       shape = exp(o$par[p + 1]), loglik = -o$value, n = nrow(data),
+       n_ind = n_distinct(data[[group]]))
+}
+```
+
+## Compositional functions and figure theme
+
+```{r compositional-functions}
+#Centred log-ratio transformation
+clr <- function(comp) {
+  lc <- log(as.matrix(comp))
+  lc - rowMeans(lc)
+}
+
+#Pseudo-F of one factor from Euclidean distances between clr profiles
+#(Aitchison distance); vegan::adonis2() gives the same F and is used as a check.
+#Permutations exchange the labels between individuals (each animal keeps one
+#label in all its samples). permute::how() needs blocks of equal size and the
+#animals have one to three samples, so the loop is written out.
+permanova_F <- function(D2, labels) {
+  n <- length(labels)
+  sst <- sum(D2[upper.tri(D2)]) / n
+  ssw <- sum(vapply(unique(labels), function(g) {
+    i <- labels == g
+    sum(D2[i, i][upper.tri(D2[i, i])]) / sum(i)
+  }, numeric(1)))
+  a <- length(unique(labels))
+  ((sst - ssw) / (a - 1)) / (ssw / (n - a))
+}
+permanova_by_individual <- function(clr_mat, labels, ids, n_perm = N_PERM, seed = SEED) {
+  D <- dist(clr_mat)
+  D2 <- as.matrix(D)^2
+  obs_vegan <- adonis2(D ~ lab, data = data.frame(lab = factor(labels)),
+                       permutations = 0)$F[1]
+  obs <- permanova_F(D2, labels)
+  lab_ind <- tapply(labels, ids, `[`, 1)     #one label per individual
+  set.seed(seed)
+  perm <- vapply(seq_len(n_perm), function(i) {
+    sh <- setNames(sample(lab_ind), names(lab_ind))
+    permanova_F(D2, unname(sh[ids]))
+  }, numeric(1))
+  p <- (1 + sum(perm >= obs)) / (n_perm + 1)
+  list(F = obs, F_vegan = obs_vegan, p = p, mc_se = sqrt(p * (1 - p) / n_perm))
+}
+
+#PCA of the clr profiles (centred, not scaled). Signs are arbitrary and are
+#oriented with L-PFOS positive on PC1 and 3m-PFOS positive on PC2.
+clr_pca <- function(clr_mat, isomer_names) {
+  pc <- prcomp(clr_mat, center = TRUE, scale. = FALSE)
+  load <- pc$rotation; sc <- pc$x
+  rownames(load) <- isomer_names
+  for (k in 1:2) {
+    row <- if (k == 1) "L-PFOS" else "3m-PFOS"
+    if (sign(load[row, k]) != 1) { load[, k] <- -load[, k]; sc[, k] <- -sc[, k] }
+  }
+  list(expl = 100 * pc$sdev^2 / sum(pc$sdev^2), loadings = load, scores = sc)
+}
+
+#Figure theme and colours: theme_bw without grid, Arial, grey strips, Dark2
+#green and orange for plantation use, viridis for the isomers
+FONT     <- "Arial"     #on Linux without Arial, fontconfig substitutes Liberation Sans
+COL_NO   <- "#1b9e77"   #no recorded plantation use (green)
+COL_YES  <- "#d95f02"   #recorded plantation use (orange)
+COL_USE  <- c("No recorded use" = COL_NO, "Recorded use" = COL_YES)
+SHP_USE  <- c("No recorded use" = 21, "Recorded use" = 24)
+ISO_COLS <- setNames(viridisLite::viridis(5, end = 0.95),   #most to least abundant
+                     c("L-PFOS", "6m-PFOS", "5m-PFOS", "3m-PFOS", "4m-PFOS"))
+theme_pfos <- function(base_size = 11) {
+  theme_bw(base_size = base_size, base_family = FONT) +
+    theme(panel.grid = element_blank(),
+          panel.border = element_rect(colour = "black", linewidth = 0.6),
+          axis.ticks = element_line(colour = "black"),
+          axis.text = element_text(colour = "black"),
+          strip.background = element_rect(fill = "grey85", colour = "black"),
+          strip.text = element_text(colour = "black"),
+          legend.background = element_blank(), legend.key = element_blank(),
+          plot.tag = element_text(face = "bold", family = FONT))
+}
+lab_sum <- expression(Sigma * "PFOS (ng mL"^-1 * ")")
+lab_sum_serum <- expression("Serum " * Sigma * "PFOS (ng mL"^-1 * ")")
+```
+
+# 1 Materials and methods: data
+
+## Conversion from dry residue to serum volume (SI Section S4, Table S4)
+
+```{r conversion-factor}
+#Loading the aliquot weighings (32 aliquots used for the factor)
+w <- read_csv(here("data", "serum_water_content.csv"), show_col_types = FALSE) %>%
+  mutate(wet_g = wet_plus_tube_g - empty_tube_g,
+         dry_g = dry_plus_tube_g - empty_tube_g,
+         water_pct = 100 * (wet_g - dry_g) / wet_g,
+         ratio = dry_g / wet_g)
+
+ratio  <- mean(w$ratio)               #residue / wet mass
+FACTOR <- ratio * SERUM_DENSITY       #ng g-1 dw -> ng mL-1 (0.1566)
+r_year <- cor.test(w$year, w$water_pct)    #Pearson
+
+s4 <- tibble(
+  Statistic = c("Samples used for the determination", "Water content (%)",
+                "Range (%)", "Mean wet sample mass (g)",
+                "Conversion factor (dry -> wet)", "Correlation with sampling year",
+                "Combined factor with density 1.02 g/mL"),
+  Value = c(nrow(w), sprintf("%.2f ± %.2f", mean(w$water_pct), sd(w$water_pct)),
+            sprintf("%.1f-%.1f", min(w$water_pct), max(w$water_pct)),
+            sprintf("%.3f ± %.3f", mean(w$wet_g), sd(w$wet_g)), sprintf("%.4f", ratio),
+            sprintf("r = %.3f, p = %.3f", r_year$estimate, r_year$p.value),
+            sprintf("%.4f", FACTOR)))
+write_tab(s4, "Table_S4_water_content.csv")
+s4
+```
+
+## Samples, covariates and GPS
+
+```{r data}
+#Loading the sample table (one row per blood collection)
+df <- read_csv(here("data", "pfos_serum_samples.csv"), show_col_types = FALSE) %>%
+  mutate(sampling_date = as.Date(sampling_date))
+for (c in ISOMERS) df[[c]] <- df[[DW[[c]]]] * FACTOR     #ng g-1 dw -> ng mL-1
+df <- df %>%
+  mutate(sum_PFOS = rowSums(across(all_of(ISOMERS))),
+         sum_PFOS_dw = rowSums(across(all_of(unname(DW)))),
+         across(all_of(ISOMERS), ~ 100 * .x / sum_PFOS, .names = "pct_{.col}"),
+         L_frac = L_PFOS_ng_mL / sum_PFOS,
+         logit_L = qlogis(L_frac),
+         male = as.integer(sex == "male"),            #male vs female
+         adult = as.integer(age_class == "adult"),    #adult vs pup + juvenile
+         pantanal = as.integer(biome == "Pantanal"),
+         year_c = year - 2018)                        #centred year
+
+cat(sprintf("Samples: %d; individuals: %d\n", nrow(df), n_distinct(df$animal_id)))
+cat(sprintf("Cerrado / Pantanal: %d / %d\n", sum(df$biome == "Cerrado"), sum(df$biome == "Pantanal")))
+cat(sprintf("Sampling years: %d-%d\n", min(df$year), max(df$year)))
+cat(sprintf("Samples with / without recorded eucalyptus plantation use: %d / %d\n",
+            sum(df$plantation_use), sum(1 - df$plantation_use)))
+
+#Checking the structure (stops if the file is altered)
+stopifnot(nrow(df) == 56, n_distinct(df$animal_id) == 44)
+stopifnot("every isomer must be quantified in every sample" = all(df[ISOMERS] > 0))
+stopifnot(max(tapply(df$plantation_use, df$animal_id, n_distinct)) == 1)
+
+#GPS record of the 42 Cerrado samples from GPS-tracked animals (telemetry team)
+gps <- read_csv(here("data", "gps_home_range_use.csv"), show_col_types = FALSE) %>%
+  mutate(sampling_date = as.Date(sampling_date))
+stopifnot(all(gps$sample_no %in% df$sample_no), !anyDuplicated(gps$sample_no),
+          setequal(gps$sample_no, df$sample_no[!is.na(df$eucalyptus_home_range_pct)]))
+
+#Composition of technical PFOS (19F-NMR; Harada et al. 2020), renormalized to five isomers
+ref <- read_csv(here("data", "isomer_reference_profiles.csv"), show_col_types = FALSE)
+tpfos_whole <- setNames(ref$TPFOS_whole_mixture_pct, ref$isomer)
+tpfos_five  <- 100 * tpfos_whole / sum(tpfos_whole)
+TL <- tpfos_five[["L-PFOS"]]                         #71.44%, five-isomer basis
+```
+
+# 2 Article
+
+## Occurrence and concentrations (Table 1)
+
+```{r table-1}
+t1 <- map_dfr(c(ISOMERS, "sum_PFOS"), function(c) {
+  x <- df[[c]]; nm <- if (c == "sum_PFOS") "SumPFOS" else LABELS[[c]]
+  tibble(Isomer = nm, `Median (ng/mL)` = median(x), `Mean (ng/mL)` = mean(x),
+         `Min (ng/mL)` = min(x), `Max (ng/mL)` = max(x),
+         `Contribution to SumPFOS (%)` = 100 * mean(x) / mean(df$sum_PFOS),
+         `T-PFOS whole mixture (%)` = if (nm == "SumPFOS") sum(tpfos_whole) else tpfos_whole[[nm]],
+         `T-PFOS five isomers (%)` = if (nm == "SumPFOS") 100 else tpfos_five[[nm]])
+})
+write_tab(t1, "Table_1_concentrations.csv")
+t1
+
+#Mean of the sample-specific proportions (in parentheses in Table 1)
+sapply(paste0("pct_", ISOMERS), function(c) round(mean(df[[c]]), 1))
+#Samples below the mean and above 100 ng/mL
+c(below_mean_pct = 100 * mean(df$sum_PFOS < mean(df$sum_PFOS)), above_100 = sum(df$sum_PFOS > 100))
+```
+
+## Isomer composition between plantation-use groups
+
+Linear fraction per sample (Figure 1c; SI Section S12), linear mixed
+model of the linear fraction, permutation test and compositional PCA (Figure 1d).
+
+```{r composition}
+#Mean composition (mean of the sample-specific proportions) by group
+PCT <- paste0("pct_", ISOMERS)
+grp <- df %>% group_by(plantation_use) %>% summarise(across(all_of(PCT), mean), .groups = "drop")
+g1 <- unlist(grp[grp$plantation_use == 1, PCT]); g0 <- unlist(grp[grp$plantation_use == 0, PCT])
+grp
+
+#Linear mixed model of the logit of the linear fraction (Table S13)
+m12 <- fit_lmm(df, "plantation_use + pantanal + year + male + adult")
+s13 <- m12$table
+s13
+#Marginal means over the observed covariate distribution: mean of expit(X b)
+#with plantation use set to 1 and to 0
+X <- model.matrix(~ plantation_use + pantanal + year + male + adult, df)
+mm <- sapply(c(`1` = 1, `0` = 0), function(v) { X[, "plantation_use"] <- v; 100 * mean(plogis(X %*% fixef(m12$model))) })
+mm
+
+#Cerrado only: means over samples; Mann-Whitney test on individual means
+cer <- filter(df, biome == "Cerrado")
+cu <- 100 * cer$L_frac[cer$plantation_use == 1]; cn <- 100 * cer$L_frac[cer$plantation_use == 0]
+mw_c <- mw_ind(mutate(cer, pct_L = 100 * L_frac), "pct_L", "plantation_use")
+c(users = mean(cu), non_users = mean(cn), mw_c)
+
+#Permutation test (Cerrado; Aitchison distance; labels permuted between individuals)
+cl <- clr(df[ISOMERS])
+cm <- df$biome == "Cerrado"
+pm <- permanova_by_individual(cl[cm, ], df$plantation_use[cm], df$animal_id[cm])
+cat(sprintf("PERMANOVA: pseudo-F = %.2f (adonis2 %.2f), p = %.3f (Monte Carlo SE %.3f; %d permutations, seed %d)\n",
+            pm$F, pm$F_vegan, pm$p, pm$mc_se, N_PERM, SEED))
+
+#Compositional PCA (Figure 1d)
+pca <- clr_pca(cl, unname(LABELS[ISOMERS]))
+pca$expl[1:2]
+```
+
+## Determinants of ΣPFOS (main model)
+
+```{r main-glmm}
+#Gamma GLMM of ΣPFOS: eucalyptus plantation use, year, sex and age class
+fit_main <- fit_gamma_glmm(df, MAIN)
+main <- fit_main$table
+main
+cat(sprintf("Random-intercept variance: %.2f\n", fit_main$re_var))
+df %>% group_by(plantation_use) %>% summarise(samples = n(), individuals = n_distinct(animal_id))
+```
+
+## Pups, biome and sampling period
+
+```{r confounding}
+#Pups sampled together with their mothers (no more than two days apart)
+pup_ratio <- c()
+for (pm_ in list(c("TB71-CE", "TB22-CE"), c("TB72-CE", "TB65-CE"))) {
+  ps <- filter(df, animal_id == pm_[1]) %>% slice(1)
+  ms <- filter(df, animal_id == pm_[2], abs(as.numeric(sampling_date - ps$sampling_date)) <= 2) %>% slice(1)
+  pup_ratio[pm_[1]] <- ps$sum_PFOS / ms$sum_PFOS
+  cat(sprintf("%s: %.1f ng/mL; mother %s: %.1f; ratio %.2f\n", pm_[1], ps$sum_PFOS, pm_[2],
+              ms$sum_PFOS, pup_ratio[pm_[1]]))
+}
+
+#Overlap between biome, sampling period and plantation use
+cat(sprintf("Pantanal median: %.1f; Cerrado median: %.1f; r(year, plantation use) = %.2f\n",
+            median(df$sum_PFOS[df$biome == "Pantanal"]), median(cer$sum_PFOS),
+            cor(df$year, df$plantation_use)))
+cat(sprintf("Plantation-use samples in 2021: %d of %d\n",
+            sum(df$plantation_use[df$year == 2021]), sum(df$year == 2021)))
+```
+
+## Figure 1
+
+```{r figure-1, fig.width=12.5, fig.height=9.5}
+df_fig <- df %>%
+  mutate(use = factor(if_else(plantation_use == 1, "Recorded use", "No recorded use"),
+                      c("No recorded use", "Recorded use")),
+         dec = year + (as.numeric(format(sampling_date, "%j")) - 1) / 365.25)
+
+FIG1_SIZE <- 15   #base font size (pt) of Figure 1, saved at 12.5 x 9.5 in
+
+#(a) ΣPFOS by sampling year; the line joins the annual medians, placed at mid-year
+med <- df_fig %>% group_by(year) %>% summarise(m = median(sum_PFOS))
+pa <- ggplot(df_fig, aes(dec, sum_PFOS)) +
+  geom_line(data = med, aes(year + 0.5, m), linewidth = 0.7, colour = "grey30") +
+  geom_point(aes(fill = use, shape = use), size = 3.2, colour = "black", stroke = 0.4, alpha = 0.9) +
+  scale_fill_manual(values = COL_USE, name = "Eucalyptus plantation use") +
+  scale_shape_manual(values = SHP_USE, name = "Eucalyptus plantation use") +
+  scale_y_log10() + scale_x_continuous(breaks = 2014:2021, limits = c(2013.9, 2022.1)) +
+  labs(x = "Sampling year", y = lab_sum) + theme_pfos(FIG1_SIZE) +
+  theme(legend.position = c(0.27, 0.85))
+
+#(b) violin (density) with boxplot (whiskers at 1.5 IQR) and the GLMM effect
+mp <- main %>% filter(term == "plantation_use")
+ytop <- max(df$sum_PFOS) * 1.6
+pb <- ggplot(df_fig, aes(use, sum_PFOS)) +
+  geom_violin(fill = "grey92", colour = "black", linewidth = 0.4, trim = TRUE) +
+  geom_boxplot(aes(fill = use), width = 0.14, coef = 1.5, linewidth = 0.4,
+               outlier.size = 1.4, outlier.shape = 21, outlier.fill = "white") +
+  annotate("segment", x = 1, xend = 2, y = ytop, yend = ytop, linewidth = 0.4) +
+  annotate("segment", x = c(1, 2), xend = c(1, 2), y = ytop, yend = ytop / 1.25, linewidth = 0.4) +
+  annotate("text", x = 1.5, y = ytop * 1.08, label = "**", size = 7, vjust = 0, family = FONT) +
+  annotate("text", x = 0.5, y = ytop * 6, hjust = 0, vjust = 1, family = FONT, size = 5.2,
+           label = sprintf("GLMM: %.1f× (95%% CI %.1f–%.1f), p = %.3f",
+                           mp$exp_beta, mp$ci_low, mp$ci_high, mp$p)) +
+  scale_fill_manual(values = COL_USE, guide = "none") +
+  scale_y_log10(breaks = c(1, 3, 10, 30, 100, 300, 1000), limits = c(NA, ytop * 6.5)) +
+  scale_x_discrete(labels = c(sprintf("Not recorded\n(n = %d)", sum(df$plantation_use == 0)),
+                              sprintf("Recorded\n(n = %d)", sum(df$plantation_use == 1)))) +
+  labs(x = "Eucalyptus plantation use", y = lab_sum) + theme_pfos(FIG1_SIZE)
+
+#(c) mean of the sample-specific proportions, stacked
+comp <- grp %>% pivot_longer(-plantation_use, names_to = "iso", values_to = "pct") %>%
+  mutate(Isomer = factor(LABELS[str_remove(iso, "^pct_")], rev(LABELS[ISOMERS])),
+         group = factor(if_else(plantation_use == 1, "Recorded", "Not recorded"), c("Not recorded", "Recorded")))
+pc <- ggplot(comp, aes(group, pct, fill = Isomer)) +
+  geom_col(width = 0.4, colour = "white", linewidth = 0.5) +
+  geom_text(aes(label = if_else(pct >= 6, sprintf("%.1f", pct), ""),
+                colour = Isomer %in% c("L-PFOS", "6m-PFOS", "5m-PFOS")), family = FONT, size = 5,
+            position = position_stack(vjust = 0.5), show.legend = FALSE) +
+  scale_colour_manual(values = c(`TRUE` = "white", `FALSE` = "black")) +
+  scale_fill_manual(values = ISO_COLS, breaks = unname(LABELS[ISOMERS]), name = NULL) +
+  scale_y_continuous(limits = c(0, 100.01), expand = c(0, 0)) +
+  labs(x = "Eucalyptus plantation use", y = expression("Contribution to " * Sigma * "PFOS (%)")) +
+  theme_pfos(FIG1_SIZE) + theme(legend.position = "right")
+
+#(d) compositional PCA biplot; arrows = loadings x 0.5; 95% ellipse per group
+#(stat_ellipse default type = "t": multivariate t distribution)
+sc <- as_tibble(pca$scores[, 1:2]) %>% mutate(use = df_fig$use)
+ld <- tibble(lab = rownames(pca$loadings), x = 0.5 * pca$loadings[, 1], y = 0.5 * pca$loadings[, 2]) %>%
+  #label beyond the arrow tip; short arrows get an offset label with a dotted leader
+  mutate(short = sqrt(x^2 + y^2) <= 0.1,
+         lx = if_else(short, x + 0.18, x * 1.25), ly = if_else(short, y - 0.15, y * 1.25))
+pd_ <- ggplot(sc, aes(PC1, PC2)) +
+  geom_hline(yintercept = 0, colour = "grey70", linewidth = 0.3, linetype = 2) +
+  geom_vline(xintercept = 0, colour = "grey70", linewidth = 0.3, linetype = 2) +
+  stat_ellipse(aes(fill = use, colour = use), geom = "polygon", level = 0.95,
+               alpha = 0.12, linewidth = 0.6, show.legend = FALSE) +
+  geom_point(aes(fill = use, shape = use), size = 3.2, stroke = 0.4, alpha = 0.9) +
+  geom_segment(data = ld, aes(0, 0, xend = x, yend = y), colour = "grey15", linewidth = 0.6,
+               arrow = arrow(length = unit(0.15, "cm"), type = "closed"), inherit.aes = FALSE) +
+  geom_segment(data = filter(ld, short), aes(x, y, xend = lx, yend = ly + 0.03), colour = "grey15",
+               linetype = 3, linewidth = 0.3, inherit.aes = FALSE) +
+  geom_label(data = ld, aes(lx, ly, label = lab), size = 4.4, family = FONT, fontface = "bold",
+             label.size = 0, label.padding = unit(0.1, "lines"), fill = alpha("white", 0.7),
+             inherit.aes = FALSE) +
+  scale_fill_manual(values = COL_USE, name = "Eucalyptus plantation use") +
+  scale_colour_manual(values = COL_USE, guide = "none") +
+  scale_shape_manual(values = SHP_USE, name = "Eucalyptus plantation use") +
+  labs(x = sprintf("PC1 (%.1f%%)", pca$expl[1]), y = sprintf("PC2 (%.1f%%)", pca$expl[2])) +
+  theme_pfos(FIG1_SIZE) + theme(legend.position = "none")   #same legend as (a)
+
+fig1 <- (pa + pb) / (pc + pd_) + plot_annotation(tag_levels = list(c("(a)", "(b)", "(c)", "(d)")))
+save_fig(fig1, "Figure_1", 12.5, 9.5)
+fig1
+```
+
+# 3 Supporting Information
+
+## S1 Properties and plantation-use groups (Table S1)
+
+```{r S1}
+#Samples (individuals) with and without recorded use on each property
+s1 <- df %>%
+  group_by(property) %>%
+  summarise(biome = first(biome),
+            years = if (min(year) == max(year)) as.character(min(year)) else paste(range(year), collapse = "-"),
+            use_samples = sum(plantation_use == 1),
+            use_individuals = n_distinct(animal_id[plantation_use == 1]),
+            no_use_samples = sum(plantation_use == 0),
+            no_use_individuals = n_distinct(animal_id[plantation_use == 0]), .groups = "drop") %>%
+  arrange(as.integer(str_extract(property, "\\d+")))
+write_tab(s1, "Table_S1_samples_by_property.csv")
+s1
+```
+
+## S2 Distribution of the samples (Tables S2a–c)
+
+```{r S2}
+s2a <- df %>% count(year, biome) %>% pivot_wider(names_from = biome, values_from = n, values_fill = 0) %>%
+  arrange(year) %>% mutate(Total = Cerrado + Pantanal)
+s2a <- bind_rows(mutate(s2a, year = as.character(year)),
+                 summarise(s2a, year = "Total", across(c(Cerrado, Pantanal, Total), sum)))
+first_capture <- df %>% arrange(sampling_date) %>% group_by(animal_id) %>% slice(1) %>% ungroup()
+cnt <- function(d) c(table(d$sex), table(d$age_class))
+s2b <- tibble(` ` = names(cnt(first_capture)), individuals_first_capture = as.integer(cnt(first_capture)),
+              samples = as.integer(cnt(df)[names(cnt(first_capture))])) %>% arrange(` `)
+names(s2b)[1] <- ""
+s2c <- df %>% count(animal_id) %>% count(n, name = "individuals") %>% rename(count = n)
+write_tab(s2a, "Table_S2a_samples_by_year_biome.csv")
+write_tab(s2b, "Table_S2b_individuals.csv")
+write_tab(s2c, "Table_S2c_repeated_sampling.csv")
+s2a; s2b; s2c
+cat(sprintf("Body mass at first capture: %.2f-%.1f kg, mean %.1f\n",
+            min(first_capture$body_mass_kg), max(first_capture$body_mass_kg), mean(first_capture$body_mass_kg)))
+```
+
+## S4 Conversion from dry residue to serum volume (Table S5; sample-specific factors)
+
+Table S4 is computed in section 1.
+
+```{r S4-sample-specific-factor}
+#Sample-specific factor (sensitivity analysis). Weighings are matched to the
+#samples by animal and year; when an animal-year has several weighings or
+#several samples, the animal-year mean is used.
+ws <- filter(w, biome != "not in study set")
+spec <- ws %>% group_by(animal_id, year) %>% summarise(f_specific = mean(ratio), n_w = n(), .groups = "drop")
+d <- df %>% left_join(spec, by = c("animal_id", "year")) %>%
+  group_by(animal_id, year) %>% mutate(n_s = n()) %>% ungroup()
+amb <- d %>% filter(!is.na(f_specific), !(n_w == 1 & n_s == 1)) %>% distinct(animal_id, year, n_w, n_s)
+amb                                       #ambiguous matches (weighings, samples)
+msk <- !is.na(d$f_specific); r_f <- d$f_specific[msk] / ratio
+wc <- 100 * (1 - d$f_specific[msk]); use_f <- d$plantation_use[msk]
+d$sum_specific <- d$sum_PFOS_dw * coalesce(d$f_specific, ratio) * SERUM_DENSITY
+fsp <- fit_gamma_glmm(mutate(d, sum_PFOS = sum_specific), MAIN)$table %>% filter(term == "plantation_use")
+s4_factor <- tibble(
+  quantity = c("ratio_min", "ratio_max", "ratio_cv_pct", "n_samples_specific", "n_individuals_specific",
+               "change_min_pct", "change_max_pct", "change_median_abs_pct", "water_users_pct",
+               "water_nonusers_pct", "water_mw_p_individual_means", "specific_exp", "specific_lo", "specific_hi", "specific_p"),
+  value = c(min(w$ratio), max(w$ratio), 100 * sd(w$ratio) / ratio, sum(msk), n_distinct(d$animal_id[msk]),
+            100 * (min(r_f) - 1), 100 * (max(r_f) - 1), 100 * median(abs(r_f - 1)), mean(wc[use_f == 1]), mean(wc[use_f == 0]),
+            mw_ind(tibble(animal_id = d$animal_id[msk], wc = wc, use = use_f), "wc", "use")[["p"]],
+            fsp$exp_beta, fsp$ci_low, fsp$ci_high, fsp$p))
+write_tab(s4_factor, "SectionS4_sample_specific_factor.csv")
+write_tab(select(d, sample_no, f_specific), "SectionS4_sample_specific_factor_per_sample.csv")
+s4_factor
+```
+
+```{r S4-dry-weight}
+#Table S5: measured concentrations, dry weight
+dwcols <- c(unname(DW[ISOMERS]), "sum_PFOS_dw")
+s5 <- tibble(Isomer = c(LABELS[ISOMERS], "SumPFOS"),
+             `Median (ng/g dw)` = map_dbl(dwcols, ~ median(df[[.x]])),
+             `Min (ng/g dw)` = map_dbl(dwcols, ~ min(df[[.x]])),
+             `Max (ng/g dw)` = map_dbl(dwcols, ~ max(df[[.x]])))
+write_tab(s5, "Table_S5_dry_weight.csv")
+s5
+```
+
+## S5 Per-sample data (Table S6)
+
+```{r S5}
+s6 <- df %>%
+  transmute(`No.` = sample_no, Animal = animal_id, Year = year, Biome = biome,
+            `Plantation use` = if_else(plantation_use == 1, "Yes", "No"),
+            across(all_of(ISOMERS)), SumPFOS = sum_PFOS)
+names(s6)[6:10] <- LABELS[ISOMERS]
+write_tab(s6, "Table_S6_per_sample_ng_mL.csv")
+s6
+```
+
+## S6 Isomer profiles (Table S7)
+
+```{r S6}
+lab2col <- setNames(names(LABELS), LABELS)
+s7 <- ref %>% mutate(anteater_mean_ng_mL = map_dbl(isomer, ~ mean(df[[lab2col[[.x]]]])),
+                     anteater_pct = 100 * anteater_mean_ng_mL / mean(df$sum_PFOS))
+write_tab(s7, "Table_S7_isomer_profiles.csv")
+s7
+```
+
+## S7 GLMM of ΣPFOS (Tables S8 and S8b; Figure S2)
+
+```{r S7-table}
+#Specifications of Table S8 (the first is the main model of section 2)
+measured <- filter(df, body_mass_estimated == 0)           #54 samples, 43 individuals
+specs_s7 <- list(
+  list("Main model", df, MAIN),
+  list("Model A (year and plantation use)", df, c("plantation_use", "year_c")),
+  list("Body mass in place of age class, measured masses only", measured,
+       c("plantation_use", "year_c", "male", "body_mass_kg")),
+  list("Body mass in place of age class, including two estimated masses", df,
+       c("plantation_use", "year_c", "male", "body_mass_kg")),
+  list("Main model on the same 54 samples", measured, MAIN),
+  list("Ordinal plantation use, exploratory", df, c("plantation_ordinal", "year_c", "male", "adult")))
+fits <- list()
+for (s in specs_s7) fits[[s[[1]]]] <- fit_gamma_glmm(s[[2]], s[[3]])
+s8 <- imap_dfr(fits, ~ tidy_terms(.x$table, .y, .x$n, .x$n_ind, .x$re_var))
+write_tab(s8, "Table_S8_GLMM.csv")
+s8
+```
+
+```{r S7-diagnostics}
+#Diagnostics of the main model
+m <- fit_main$model
+pt <- filter(main, term == "plantation_use")
+R <- list()
+add <- function(q, v) R[[q]] <<- as.numeric(v)
+add("main_exp", pt$exp_beta); add("main_lo", pt$ci_low); add("main_hi", pt$ci_high); add("main_p", pt$p)
+add("main_re_var", fit_main$re_var); add("main_shape", fit_main$shape); add("main_loglik", fit_main$loglik)
+
+#Convergence (glmmTMB / TMB)
+H <- solve(m$sdr$cov.fixed)                   #Hessian of the fixed parameters
+ev <- eigen(H, symmetric = TRUE, only.values = TRUE)$values
+add("converged", m$fit$convergence == 0); add("pd_hessian", m$sdr$pdHess)
+add("max_abs_gradient", max(abs(m$sdr$gradient.fixed)))
+add("hessian_condition_number", max(ev) / min(ev))
+
+#Accuracy of the Laplace approximation: same model by Gauss-Hermite quadrature, 20-200 nodes
+for (k in c(20, 50, 100, 200)) {
+  gh <- gamma_glmm_gh(df, MAIN, nodes = k)
+  add(sprintf("gh%d_exp", k), gh$table$exp_beta[2]); add(sprintf("gh%d_loglik", k), gh$loglik)
+}
+
+#20 perturbed starting values (seed 1)
+set.seed(1)
+st <- map_dfr(1:20, function(i) {
+  s0 <- list(beta = fixef(m)$cond + rnorm(5, 0, 0.5), theta = getME(m, "theta") + rnorm(1, 0, 0.5))
+  mm_ <- fit_gamma_glmm(df, MAIN, start = s0)
+  tibble(exp_b = mm_$table$exp_beta[2], loglik = mm_$loglik)
+})
+add("starts_exp_min", min(st$exp_b)); add("starts_exp_max", max(st$exp_b))
+add("starts_loglik_min", min(st$loglik)); add("starts_loglik_max", max(st$loglik))
+
+#Profile-likelihood CI and likelihood-ratio test
+prof <- confint(m, parm = "plantation_use", method = "profile")
+add("profile_lo", exp(prof[1, 1])); add("profile_hi", exp(prof[1, 2]))
+m0 <- fit_gamma_glmm(df, setdiff(MAIN, "plantation_use"))$model
+lr <- 2 * (as.numeric(logLik(m)) - as.numeric(logLik(m0)))
+add("lr_chi2", lr); add("lr_p", pchisq(lr, 1, lower.tail = FALSE))
+
+#Quantile residuals (probability integral transform), computed analytically for
+#the continuous response. Conditional: given the modes of the random intercepts;
+#marginal: integrating over the random intercept (60 Gauss-Hermite nodes).
+k <- fit_main$shape; s_re <- sqrt(fit_main$re_var); y <- df$sum_PFOS
+mu_c <- predict(m, type = "response")
+eta  <- predict(m, re.form = NA, type = "link")
+q_cond <- qnorm(pgamma(y, shape = k, scale = mu_c / k))
+gq <- statmod::gauss.quad(60, kind = "hermite")
+cdf_m <- rowSums(sapply(seq_along(gq$nodes), function(j)
+  pgamma(y, shape = k, scale = exp(eta + sqrt(2) * s_re * gq$nodes[j]) / k) * gq$weights[j] / sqrt(pi)))
+q_marg <- qnorm(cdf_m)
+for (lab in c("cond", "marg")) {
+  q <- if (lab == "cond") q_cond else q_marg
+  sw <- shapiro.test(q)
+  add(paste0("qres_", lab, "_W"), sw$statistic); add(paste0("qres_", lab, "_p"), sw$p.value)
+  add(paste0("qres_", lab, "_n_gt2"), sum(abs(q) > 2))
+}
+eb <- ranef(m)$cond$animal_id[, 1]
+add("eb_shapiro_p", shapiro.test(eb)$p.value)
+write_tab(tibble(sample_no = df$sample_no, animal_id = df$animal_id, fitted_cond = mu_c,
+                 qres_cond = q_cond, qres_marg = q_marg), "SectionS7_quantile_residuals.csv")
+
+#Influence: removing one individual at a time
+b_hat <- pt$beta; se_hat <- pt$se
+loio_glmm <- map_dfr(unique(df$animal_id), function(a) {
+  t_ <- fit_gamma_glmm(filter(df, animal_id != a), MAIN)$table %>% filter(term == "plantation_use")
+  tibble(animal_id = a, n_removed = sum(df$animal_id == a),
+         use = df$plantation_use[df$animal_id == a][1], max_sum = max(df$sum_PFOS[df$animal_id == a]),
+         exp_b = t_$exp_beta, lo = t_$ci_low, hi = t_$ci_high, p = t_$p,
+         dfbeta_std = (t_$beta - b_hat) / se_hat)
+})
+write_tab(arrange(loio_glmm, exp_b), "SectionS7_leave_one_individual_out.csv")
+add("loio_exp_min", min(loio_glmm$exp_b)); add("loio_exp_max", max(loio_glmm$exp_b)); add("loio_p_max", max(loio_glmm$p))
+add("loio_max_abs_dfbeta", max(abs(loio_glmm$dfbeta_std)))
+#Stress test: only samples up to 100 ng/mL
+d100 <- filter(df, sum_PFOS <= 100)
+t100 <- fit_gamma_glmm(d100, MAIN)$table %>% filter(term == "plantation_use")
+add("le100_n", nrow(d100)); add("le100_exp", t100$exp_beta); add("le100_lo", t100$ci_low)
+add("le100_hi", t100$ci_high); add("le100_p", t100$p)
+
+#Alternative specifications: log-normal model, GEE and test on individual means
+df_ln <- mutate(df, log_y = log(sum_PFOS))
+ln <- fit_lmm(df_ln, "plantation_use + year_c + male + adult", response = "log_y")$table %>% filter(term == "plantation_use")
+add("lognormal_beta", ln$beta); add("lognormal_se", ln$se); add("lognormal_p", ln$p)
+add("lognormal_exp", exp(ln$beta)); add("lognormal_lo", exp(ln$beta - Z975 * ln$se)); add("lognormal_hi", exp(ln$beta + Z975 * ln$se))
+ln_ml <- lme4::lmer(log_y ~ plantation_use + year_c + male + adult + (1 | animal_id), data = df_ln, REML = FALSE)
+add("aic_lognormal", -2 * (as.numeric(logLik(ln_ml)) - sum(df_ln$log_y)) + 2 * 7)  #on the concentration scale
+add("aic_gamma", -2 * fit_main$loglik + 2 * 7)
+#geepack needs the rows of each individual together
+dg <- arrange(df, animal_id)
+gee <- geepack::geeglm(sum_PFOS ~ plantation_use + year_c + male + adult, id = factor(animal_id), data = dg,
+                       family = Gamma(link = "log"), corstr = "exchangeable")
+gs <- summary(gee)$coefficients["plantation_use", ]
+add("gee_beta", gs$Estimate); add("gee_se", gs$Std.err); add("gee_p", gs$`Pr(>|W|)`)
+add("gee_exp", exp(gs$Estimate)); add("gee_lo", exp(gs$Estimate - Z975 * gs$Std.err)); add("gee_hi", exp(gs$Estimate + Z975 * gs$Std.err))
+ind <- df %>% group_by(animal_id) %>% summarise(y = exp(mean(log(sum_PFOS))), use = first(plantation_use))
+add("mw_ind_p", wilcox.test(ind$y[ind$use == 1], ind$y[ind$use == 0], exact = FALSE, correct = TRUE)$p.value)
+add("ind_median_users", median(ind$y[ind$use == 1])); add("ind_median_nonusers", median(ind$y[ind$use == 0]))
+s8b <- tibble(quantity = names(R), value = unlist(R))
+write_tab(s8b, "Table_S8b_GLMM_robustness.csv")
+s8b
+```
+
+```{r S7-figure-S2, fig.width=9, fig.height=4.5}
+#Figure S2: (a) QQ plot of the marginal quantile residuals; (b) refits removing one individual at a time
+qq <- tibble(sample = sort(q_marg), theoretical = qnorm(ppoints(length(q_marg))))
+fa <- ggplot(qq, aes(theoretical, sample)) + geom_abline(colour = "grey50", linetype = 2) +
+  geom_point(size = 2.2, shape = 21, fill = "grey70", stroke = 0.4) +
+  labs(x = "Theoretical normal quantiles", y = "Quantile residuals (marginal)") + theme_pfos(13)
+fb <- loio_glmm %>% arrange(exp_b) %>% mutate(i = row_number()) %>%
+  ggplot(aes(i, exp_b, ymin = lo, ymax = hi, colour = factor(use, labels = c("No recorded use", "Recorded use")))) +
+  geom_hline(yintercept = pt$exp_beta, linetype = 2, colour = "grey40") + geom_hline(yintercept = 1, colour = "grey70") +
+  geom_pointrange(size = 0.3, linewidth = 0.6) + scale_y_log10() + scale_colour_manual(values = unname(COL_USE), name = "Individual removed") +
+  labs(x = "Refit (one individual removed), ordered", y = "Plantation factor (95% CI)") + theme_pfos(13)
+figS2 <- (fa + fb) + plot_layout(guides = "collect") +
+  plot_annotation(tag_levels = list(c("(a)", "(b)"))) & theme(legend.position = "bottom")
+save_fig(figS2, "Figure_S2", 9, 4.5)
+figS2
+```
+
+## S8 Plantation use from GPS (Tables S9 and S9b; Figures S3 and S4)
+
+Exposure: percentage of the home range (AKDE) in the MapBiomas forest
+plantation class (Collection 11), on the map of the sampling year, supplied by
+the telemetry team (`eucalyptus_home_range_pct` in `data/pfos_serum_samples.csv`;
+GPS periods in `data/gps_home_range_use.csv`). The map year is that of the
+blood sample for 41 of the 42 samples; for sample 25 (TB36-CE, sampled in June
+2018) the telemetry team used the 2019 map (Table S9b, footnote).
+
+```{r S8}
+gd <- gps %>%
+  select(sample_no, gps_start, gps_end, exposure_window, mapbiomas_year) %>%
+  inner_join(df, by = "sample_no") %>%
+  mutate(pct10 = eucalyptus_home_range_pct / 10,
+         log1p_pct = log1p(eucalyptus_home_range_pct),
+         gps_start_d = as.Date(gps_start), gps_end_d = as.Date(gps_end),
+         gap_days = case_when(sampling_date < gps_start_d - 1 ~ as.numeric(gps_start_d - sampling_date),
+                              sampling_date > gps_end_d + 1 ~ as.numeric(sampling_date - gps_end_d),
+                              TRUE ~ 0),
+         monitoring_months = as.numeric(gps_end_d - gps_start_d) / 30.44,
+         pup = age_class == "pup")
+cat(sprintf("Samples with GPS: %d from %d animals\n", nrow(gd), n_distinct(gd$animal_id)))
+#Samples whose MapBiomas map is not that of the sampling year (only TB36-CE)
+filter(gd, mapbiomas_year != year) %>% select(sample_no, animal_id, sampling_date, mapbiomas_year)
+stopifnot(sum(gd$mapbiomas_year != gd$year) == 1)
+table(gd$exposure_window)
+
+D_TERMS <- c("pct10", "year_c", "male", "adult")
+fit_row <- function(data, terms, label, re = "(1 | animal_id)") {
+  fml <- reformulate(c(terms, re), response = "sum_PFOS")
+  m_ <- glmmTMB(fml, data = data, family = Gamma(link = "log"))
+  td <- tidy(m_, effects = "fixed")
+  tab <- wald_table(setNames(td$estimate, td$term), td$std.error)
+  list(model = m_, row = tidy_terms(tab, label, nrow(data), n_distinct(data$animal_id),
+                                    as.numeric(VarCorr(m_)$cond$animal_id)) %>%
+         mutate(AIC = AIC(m_)))
+}
+runs <- list(
+  fit_row(gd, D_TERMS, "Main specification (year, sex, age class)"),
+  fit_row(gd, "pct10", "Percentage only"),
+  fit_row(gd, D_TERMS, "Property added as random intercept", re = "(1 | animal_id) + (1 | property)"),
+  fit_row(filter(gd, property == "Property 1"), D_TERMS, "Property 1 only"),
+  fit_row(filter(gd, property != "Property 1"), "pct10", "Other properties (percentage only)"),
+  fit_row(filter(gd, !pup), D_TERMS, "Pups excluded"),
+  fit_row(filter(gd, !animal_id %in% c("TB61-CE", "TB64-CE")), D_TERMS, "Two most exposed animals excluded"),
+  fit_row(filter(gd, gap_days == 0), D_TERMS, "GPS record includes the sampling date"),
+  fit_row(filter(gd, monitoring_months >= 6), D_TERMS, "Monitoring of at least six months"),
+  fit_row(gd, c("log1p_pct", "year_c", "male", "adult"), "log(1 + percentage)"),
+  fit_row(gd, c("plantation_use", "year_c", "male", "adult"), "Field classification, same samples"),
+  fit_row(gd, c("pct10", "plantation_use", "year_c", "male", "adult"), "GPS percentage and field classification"))
+s9 <- map_dfr(runs, "row")
+
+#Likelihood-ratio test for the percentage
+mD_gps <- runs[[1]]$model
+mD0 <- glmmTMB(sum_PFOS ~ year_c + male + adult + (1 | animal_id), data = gd, family = Gamma(link = "log"))
+lrt_chi2 <- 2 * (as.numeric(logLik(mD_gps)) - as.numeric(logLik(mD0)))
+lrt_p <- pchisq(lrt_chi2, 1, lower.tail = FALSE)
+cat(sprintf("Likelihood ratio: chi2 = %.2f, p = %.2g\n", lrt_chi2, lrt_p))
+
+#Removing one individual at a time (main specification)
+loio_gps <- map_dbl(unique(gd$animal_id), function(a) {
+  m_ <- glmmTMB(reformulate(c(D_TERMS, "(1 | animal_id)"), "sum_PFOS"),
+                data = filter(gd, animal_id != a), family = Gamma(link = "log"))
+  exp(fixef(m_)$cond[["pct10"]])
+})
+
+#Specification first used by the telemetry team: mgcv::gam with Tweedie family
+#and property as random effect (no smooth terms, that is, a GLMM)
+gd_tw <- mutate(gd, property_f = factor(property))
+tw <- gam(sum_PFOS ~ pct10 + s(property_f, bs = "re"), family = tw(),
+          method = "REML", data = gd_tw)
+tw_row <- summary(tw)$p.table["pct10", ]
+s9 <- bind_rows(s9, tibble(model = "Telemetry-team specification (Tweedie, property random effect; mgcv)",
+                           term = TERM_NAMES[["pct10"]], beta = tw_row[[1]], se = tw_row[[2]],
+                           exp_beta = exp(beta), ci_low = exp(beta - Z975 * se), ci_high = exp(beta + Z975 * se),
+                           p = tw_row[[4]], n_samples = nrow(gd), n_individuals = n_distinct(gd$animal_id)))
+s9 <- s9 %>% mutate(lrt_chi2 = if_else(row_number() == 1, lrt_chi2, NA_real_),
+                    loio_min = if_else(row_number() == 1, min(loio_gps), NA_real_),
+                    loio_max = if_else(row_number() == 1, max(loio_gps), NA_real_))
+write_tab(s9, "Table_S9_GPS_home_range.csv")
+s9 %>% filter(str_detect(term, "home range|recorded")) %>% select(model, term, exp_beta, ci_low, ci_high, p, n_samples, AIC)
+cat(sprintf("Samples above 1%% of the home range: %d (%d animals)\n", sum(gd$eucalyptus_home_range_pct > 1),
+            n_distinct(gd$animal_id[gd$eucalyptus_home_range_pct > 1])))
+
+#Table S9b: GPS record of each sample
+s9b <- gd %>% arrange(sample_no) %>%
+  transmute(sample_no, animal_id, property, sampling_date, gps_start, gps_end, exposure_window,
+            mapbiomas_year, eucalyptus_home_range_pct, gap_days, monitoring_months = round(monitoring_months, 1))
+write_tab(s9b, "Table_S9b_GPS_per_sample.csv")
+s9b
+```
+
+```{r S8-figure-S4, fig.width=4.2, fig.height=3.6}
+#Figure S4: population-level fit of the GLMM with the percentage alone
+m_pct <- runs[[2]]$model
+nd <- tibble(pct10 = seq(0, max(gd$pct10), length.out = 200), animal_id = NA)
+pr_ <- predict(m_pct, newdata = nd, re.form = NA, se.fit = TRUE, type = "link")
+nd <- mutate(nd, pct = pct10 * 10, fit = exp(pr_$fit),
+             lo = exp(pr_$fit - Z975 * pr_$se.fit), hi = exp(pr_$fit + Z975 * pr_$se.fit))
+pts <- gd %>% mutate(group = case_when(pup ~ "Pups (Property 1)", property == "Property 1" ~ "Property 1",
+                                       TRUE ~ "Other properties"))
+figS4 <- ggplot() +
+  geom_ribbon(data = nd, aes(pct, ymin = lo, ymax = hi), fill = "grey70", alpha = 0.35) +
+  geom_line(data = nd, aes(pct, fit), colour = "grey20", linewidth = 0.7) +
+  geom_point(data = pts, aes(eucalyptus_home_range_pct, sum_PFOS, colour = group, shape = group),
+             size = 2.4, stroke = 0.9) +
+  scale_colour_manual(values = c("Property 1" = COL_YES, "Other properties" = "grey55",
+                                 "Pups (Property 1)" = COL_YES), name = NULL) +
+  scale_shape_manual(values = c("Property 1" = 16, "Other properties" = 16, "Pups (Property 1)" = 2), name = NULL) +
+  #coord_cartesian (not scale limits) clips the band without dropping it
+  scale_y_log10(breaks = c(1, 10, 100, 1000)) + coord_cartesian(ylim = c(1, 1500)) +
+  labs(x = "Eucalyptus plantations in home range (%)", y = lab_sum_serum) +
+  theme_pfos(12) + theme(legend.position = c(0.76, 0.17), legend.background = element_blank())
+save_fig(figS4, "Figure_S4", 4.2, 3.6)
+figS4
+```
+
+Figure S3 (home ranges in consecutive periods) was produced by the telemetry
+team and is not generated here.
+
+## S9 Sensitivity analysis 1: without the dominant property (Tables S10 and S10b)
+
+```{r S9}
+#Without Property 1, 28 of the 29 individuals have a single sample and the
+#random intercept is not identifiable, so the Gamma GLM is fitted
+nodom <- filter(df, property != "Property 1")
+t9 <- fit_gamma_glm(nodom, MAIN)$table
+s10 <- tidy_terms(t9, "Dominant property removed (GLM)", nrow(nodom), n_distinct(nodom$animal_id))
+write_tab(s10, "Table_S10_without_dominant_property.csv")
+s10
+
+#Table S10b: ΣPFOS by field category, on Property 1 and on the other properties
+s10b <- df %>%
+  mutate(where = if_else(property == "Property 1", "Property 1", "Other properties"),
+         plantation_category = factor(plantation_category, c("none", "occasional", "regular", "frequent"))) %>%
+  group_by(where, plantation_category) %>%
+  summarise(samples = n(), individuals = n_distinct(animal_id), median = median(sum_PFOS),
+            min = min(sum_PFOS), max = max(sum_PFOS), .groups = "drop")
+write_tab(s10b, "Table_S10b_category_by_property.csv")
+s10b
+```
+
+## S10 Sensitivity analyses 2 and 3: Cerrado only and without pups (Table S11)
+
+```{r S10}
+nopup <- filter(df, age_class != "pup")
+fc <- fit_gamma_glmm(cer, MAIN); fnp <- fit_gamma_glmm(nopup, MAIN)
+s11 <- bind_rows(tidy_terms(fc$table, "Cerrado only", fc$n, fc$n_ind, fc$re_var),
+                 tidy_terms(fnp$table, "Pups excluded", fnp$n, fnp$n_ind, fnp$re_var))
+write_tab(s11, "Table_S11_Cerrado_and_no_pups.csv")
+s11
+```
+
+## S11 Individuals sampled more than once (Table S12; Figure S5)
+
+```{r S11}
+#Individuals ordered by number of samples (descending) and, in ties, by first
+#appearance in the data file
+ord_ind <- df %>% mutate(row = row_number()) %>% group_by(animal_id) %>%
+  summarise(n = n(), first_row = min(row), .groups = "drop") %>%
+  filter(n > 1) %>% arrange(desc(n), first_row)
+s12 <- map_dfr(ord_ind$animal_id, function(a) {
+  s <- df %>% filter(animal_id == a) %>% arrange(sampling_date)
+  days <- as.numeric(last(s$sampling_date) - first(s$sampling_date))
+  tibble(`Individual code` = a, Samples = nrow(s), `First capture` = first(s$sum_PFOS),
+         `Last capture` = last(s$sum_PFOS), `Last/first` = last(s$sum_PFOS) / first(s$sum_PFOS),
+         `Interval (days)` = days, `Plantation use` = paste(unique(s$plantation_category), collapse = " to "),
+         rate = (log(last(s$sum_PFOS)) - log(first(s$sum_PFOS))) / (days / 365.25))  #log units per year
+})
+rates <- s12$rate
+s12 <- select(s12, -rate)
+write_tab(s12, "Table_S12_repeated_individuals.csv")
+s12
+tt <- t.test(rates)          #one-sample t test and t interval
+cat(sprintf("Within-individual rate: mean %.2f log units per year, SD %.2f, 95%% CI %.2f to %.2f, t = %.2f, p = %.2f\n",
+            mean(rates), sd(rates), tt$conf.int[1], tt$conf.int[2], tt$statistic, tt$p.value))
+```
+
+```{r S11-figure-S5, fig.width=7.5, fig.height=5.2}
+#Figure S5: one panel per individual (code and sex in the strip); colour shows
+#plantation use and symbol the age class at each sampling
+figS5 <- df %>% filter(animal_id %in% ord_ind$animal_id) %>% arrange(animal_id, sampling_date) %>%
+  mutate(panel = factor(sprintf("%s (%s)", animal_id, sex),
+                        sprintf("%s (%s)", ord_ind$animal_id, df$sex[match(ord_ind$animal_id, df$animal_id)])),
+         use = factor(if_else(plantation_use == 1, "Recorded use", "No recorded use"),
+                      c("No recorded use", "Recorded use")),
+         age = factor(str_to_sentence(age_class), c("Juvenile", "Adult"))) %>%
+  ggplot(aes(sampling_date, sum_PFOS)) +
+  geom_line(aes(colour = use), linewidth = 0.8) +
+  geom_point(aes(colour = use, shape = age), size = 2.8, stroke = 1, fill = "white") +
+  facet_wrap(~panel, nrow = 2) +
+  scale_colour_manual(values = COL_USE, name = "Eucalyptus plantation use") +
+  scale_shape_manual(values = c(Juvenile = 24, Adult = 16), name = "Age class") +
+  scale_y_log10() + scale_x_date(date_breaks = "1 year", date_labels = "%Y") +
+  labs(x = "Sampling date", y = lab_sum_serum) +
+  theme_pfos(12) + theme(legend.position = "bottom", legend.box = "vertical", legend.spacing.y = unit(0, "pt"),
+                         axis.text.x = element_text(angle = 45, hjust = 1))
+save_fig(figS5, "Figure_S5", 7.5, 5.2)
+figS5
+```
+
+## S12 Isomer composition between plantation-use groups: linear fraction (Tables S13 and S13b)
+
+The model of Table S13 is fitted in section 2.
+
+```{r S12}
+write_tab(s13, "Table_S13_linear_fraction_LMM.csv")
+
+#Reduced models
+c(plantation_alone = lmm_coef(fit_lmm(df, "plantation_use"), "plantation_use"),
+  plus_biome_year = lmm_coef(fit_lmm(df, "plantation_use + pantanal + year"), "plantation_use"),
+  cerrado_only = lmm_coef(fit_lmm(cer, "plantation_use + year + male + adult"), "plantation_use"))
+
+#Males vs females, unadjusted: means over samples; Mann-Whitney test on individual means
+pctL <- 100 * df$L_frac
+mw_sex <- mw_ind(mutate(df, pct_L = pctL), "pct_L", "male")
+c(male = mean(pctL[df$male == 1]), female = mean(pctL[df$male == 0]), mw_sex)
+df %>% group_by(sex) %>% summarise(samples = n(), from_users = sum(plantation_use))
+
+#Table S13b: stability of the sex term
+specs_s12b <- list(
+  list("Full (Table S13)", df, "plantation_use + pantanal + year + male + adult"),
+  list("Without age", df, "plantation_use + pantanal + year + male"),
+  list("Plantation + sex", df, "plantation_use + male"),
+  list("Sex only", df, "male"),
+  list("Cerrado, full", cer, "plantation_use + year + male + adult"),
+  list("Pups excluded", nopup, "plantation_use + pantanal + year + male + adult"),
+  list("Sex x plantation", df, "plantation_use * male + pantanal + year + adult"))
+s13b <- map_dfr(specs_s12b, ~ fit_lmm(.x[[2]], .x[[3]])$table %>% mutate(model = .x[[1]], .before = 1))
+loio_sex <- map_dfr(unique(df$animal_id), function(a) {
+  t_ <- fit_lmm(filter(df, animal_id != a), "plantation_use + pantanal + year + male + adult")$table
+  tibble(animal_id = a, beta = t_$beta[t_$term == "male"], p = t_$p[t_$term == "male"])
+})
+#The last row gives the ranges of beta and of p over the 44 refits. They are
+#independent extremes, so beta_min and p_min need not come from the same refit;
+#the paired values of each refit are in SectionS12_sex_leave_one_individual_out.csv
+s13b <- bind_rows(s13b, tibble(model = "Leave-one-individual-out (44 refits, ranges)", term = "male",
+                               beta_min = min(loio_sex$beta), beta_max = max(loio_sex$beta),
+                               p_min = min(loio_sex$p), p_max = max(loio_sex$p)))
+write_tab(s13b, "Table_S13b_sex_term.csv")
+write_tab(arrange(loio_sex, beta), "SectionS12_sex_leave_one_individual_out.csv")
+s13b %>% filter(str_detect(term, "male"))
+
+#Sex within each plantation-use group
+map_dfr(c(1, 0), function(u) {
+  s <- filter(df, plantation_use == u); pl <- 100 * s$L_frac
+  tibble(plantation_use = u, mean_L_male = mean(pl[s$male == 1]), mean_L_female = mean(pl[s$male == 0]),
+         n_male = sum(s$male == 1), n_female = sum(s$male == 0),
+         n_ind_male = n_distinct(s$animal_id[s$male == 1]), n_ind_female = n_distinct(s$animal_id[s$male == 0]),
+         mw_p_individual_means = mw_ind(mutate(s, pct_L = pl), "pct_L", "male")[["p"]])
+})
+```
+
+## S12 (continued) Isomer composition by group (Tables S14 and S14b; PCA loadings)
+
+```{r S12-composition}
+#Table S14: mean of the sample-specific proportions
+s14 <- tibble(Isomer = unname(LABELS[ISOMERS]), `Plantation use (n = 28)` = unname(g1),
+              `No plantation use (n = 28)` = unname(g0),
+              `T-PFOS (five isomers)` = unname(tpfos_five[LABELS[ISOMERS]])) %>%
+  mutate(`Ratio users/non-users` = `Plantation use (n = 28)` / `No plantation use (n = 28)`)
+write_tab(s14, "Table_S14_composition_by_group.csv")
+s14
+
+#Concentration-weighted vs mean of the sample-specific proportions
+s12_measures <- map_dfr(list(All = df, Users = filter(df, plantation_use == 1), `Non-users` = filter(df, plantation_use == 0)),
+  function(d_) map_dfr(ISOMERS, function(c) tibble(
+    isomer = LABELS[[c]], weighted = 100 * sum(d_[[c]]) / sum(d_$sum_PFOS),
+    mean_prop = mean(d_[[paste0("pct_", c)]]), median_prop = median(d_[[paste0("pct_", c)]]),
+    sd_prop = sd(d_[[paste0("pct_", c)]]))), .id = "group")
+write_tab(s12_measures, "SectionS12_composition_measures.csv")
+s12_measures %>% filter(isomer == "L-PFOS")
+#Weight of TB61-CE in the users' concentration-weighted fraction
+us <- filter(df, plantation_use == 1); tb61 <- us$animal_id == "TB61-CE"
+c(share_of_users_sum = 100 * sum(us$sum_PFOS[tb61]) / sum(us$sum_PFOS),
+  weighted_L_without = 100 * sum(us$L_PFOS_ng_mL[!tb61]) / sum(us$sum_PFOS[!tb61]))
+
+#Linear fraction against technical PFOS. Spearman correlation with
+#t approximation; exact one-sample Wilcoxon test with exact Hodges-Lehmann CI.
+s12_vs_tpfos <- map_dfr(c(users = 1, `non-users` = 0), function(v) {
+  sub <- filter(df, plantation_use == v)
+  rho <- suppressWarnings(cor.test(sub$L_frac, sub$sum_PFOS, method = "spearman", exact = FALSE))
+  x <- 100 * sub$L_frac - TL
+  stopifnot(!anyDuplicated(abs(x)), all(x != 0))      #the exact test is valid
+  wx <- wilcox.test(x, mu = 0, exact = TRUE, conf.int = TRUE)
+  ind_ <- sub %>% group_by(animal_id) %>% summarise(x = mean(100 * L_frac) - TL) %>% pull(x)
+  wi_ <- wilcox.test(ind_, mu = 0, exact = TRUE)
+  tibble(n = nrow(sub), mean_L = mean(100 * sub$L_frac), spearman_rho = unname(rho$estimate),
+         spearman_p = rho$p.value, wilcoxon_p = wx$p.value, hodges_lehmann = unname(wx$estimate),
+         hl_ci_low = wx$conf.int[1], hl_ci_high = wx$conf.int[2],
+         n_individuals = length(ind_), wilcoxon_p_individual_means = wi_$p.value)
+}, .id = "group")
+write_tab(s12_vs_tpfos, "SectionS12_linear_fraction_vs_TPFOS.csv")
+s12_vs_tpfos
+
+#PCA loadings (PCA computed in section 2)
+load_tab <- tibble(` ` = rownames(pca$loadings), PC1 = pca$loadings[, 1], PC2 = pca$loadings[, 2])
+names(load_tab)[1] <- ""
+write_tab(load_tab, "PCA_loadings.csv")
+load_tab
+
+#Table S14b: combined L- + 4m-PFOS fraction. The two peaks are adjacent, so the
+#comparison is repeated on their sum, which does not depend on how the area was
+#divided between them.
+dfc <- df %>% mutate(LF4 = (L_PFOS_ng_mL + PFOS_4m_ng_mL) / sum_PFOS, logit_L4 = qlogis(LF4))
+p4 <- 100 * dfc$LF4; u4 <- dfc$plantation_use == 1; c4 <- dfc$biome == "Cerrado"
+s14b_desc <- tibble(
+  comparison = c("All samples", "Cerrado only"),
+  n_users = c(sum(u4), sum(u4 & c4)), n_nonusers = c(sum(!u4), sum(!u4 & c4)),
+  mean_users = c(mean(p4[u4]), mean(p4[u4 & c4])), mean_nonusers = c(mean(p4[!u4]), mean(p4[!u4 & c4])),
+  n_ind_users = c(n_distinct(dfc$animal_id[u4]), n_distinct(dfc$animal_id[u4 & c4])),
+  n_ind_nonusers = c(n_distinct(dfc$animal_id[!u4]), n_distinct(dfc$animal_id[!u4 & c4])),
+  mann_whitney_p_individual_means = c(mw_ind(mutate(dfc, p4 = 100 * LF4), "p4", "plantation_use")[["p"]],
+                     mw_ind(mutate(filter(dfc, biome == "Cerrado"), p4 = 100 * LF4), "p4", "plantation_use")[["p"]]))
+specs4 <- list(list("Full", dfc, "plantation_use + pantanal + year + male + adult"),
+               list("Plantation alone", dfc, "plantation_use"),
+               list("+ biome + year", dfc, "plantation_use + pantanal + year"),
+               list("Cerrado only", filter(dfc, biome == "Cerrado"), "plantation_use + year + male + adult"),
+               list("Pups excluded", filter(dfc, age_class != "pup"), "plantation_use + pantanal + year + male + adult"))
+s14b_lmm <- map_dfr(specs4, ~ fit_lmm(.x[[2]], .x[[3]], response = "logit_L4")$table %>%
+                      filter(term == "plantation_use") %>% mutate(model = .x[[1]], .before = 1))
+m4 <- fit_lmm(dfc, "plantation_use + pantanal + year + male + adult", response = "logit_L4")$model
+X4 <- model.matrix(~ plantation_use + pantanal + year + male + adult, dfc)
+mm4 <- sapply(c(1, 0), function(v) { X4[, "plantation_use"] <- v; 100 * mean(plogis(X4 %*% fixef(m4))) })
+s14b_lmm <- s14b_lmm %>% mutate(marginal_mean_users = if_else(model == "Full", mm4[1], NA_real_),
+                                marginal_mean_nonusers = if_else(model == "Full", mm4[2], NA_real_))
+write_tab(s14b_desc, "Table_S14b_L_plus_4m_descriptive.csv")
+write_tab(s14b_lmm, "Table_S14b_L_plus_4m_LMM.csv")
+s14b_desc; s14b_lmm
+```
+
+# 4 Package versions and citations
+
+```{r session}
+sessionInfo()
+
+#Citations (package_citations.md)
+pk <- c("base", "glmmTMB", "lme4", "lmerTest", "broom.mixed", "geepack", "vegan", "mgcv",
+        "statmod", "tidyverse", "ggplot2", "patchwork", "here", "rmarkdown", "knitr")
+cit <- unlist(lapply(pk, function(p) {
+  v <- if (p == "base") as.character(getRversion()) else as.character(packageVersion(p))
+  c(paste("##", if (p == "base") "R" else p, v), "", format(citation(p)[1], style = "text"), "")
+}))
+writeLines(enc2utf8(c("# Citations of R and the packages used", "",
+                      "Generated with `citation()` by pfos_anteaters_analysis.Rmd (section 4).", "", cit)),
+           here("package_citations.md"), useBytes = TRUE)
+```

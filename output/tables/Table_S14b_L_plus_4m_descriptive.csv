@@ -1,0 +1,3 @@
+comparison,n_users,n_nonusers,mean_users,mean_nonusers,n_ind_users,n_ind_nonusers,mann_whitney_p_individual_means
+All samples,28,28,74.71365286434653,70.49426949208403,17,27,0.0017277026864810923
+Cerrado only,28,19,74.71365286434653,69.68593121893088,17,18,0.0011500615464933718

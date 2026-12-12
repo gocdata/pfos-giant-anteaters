@@ -1,0 +1,38 @@
+file,column,description,units_or_values
+pfos_serum_samples.csv,sample_no,Sample number as in Table S6,1-56
+pfos_serum_samples.csv,animal_id,Laboratory code of the individual; repeated captures share the code,text
+pfos_serum_samples.csv,sampling_date,Date of blood collection (field records),YYYY-MM-DD
+pfos_serum_samples.csv,year,Sampling year,2014-2021
+pfos_serum_samples.csv,biome,Biome of capture,Cerrado; Pantanal
+pfos_serum_samples.csv,property,Anonymized sampling property (Table S1); names withheld at the request of the landholders,Property 1-13
+pfos_serum_samples.csv,highway,Highway nearest to the property (Table S1),BR-262; BR-267; MS-040; NA (Pantanal)
+pfos_serum_samples.csv,sex,Sex of the individual,male; female
+pfos_serum_samples.csv,age_class,Age class at the sampling event (pup < 10 kg; juvenile 10-28 kg; adult >= 28 kg),pup; juvenile; adult
+pfos_serum_samples.csv,body_mass_kg,Body mass at the sampling event,kg
+pfos_serum_samples.csv,body_mass_estimated,1 = mass not measured at that capture; mean of the masses recorded for the same animal at other captures (including captures without a sample in this study),0; 1
+pfos_serum_samples.csv,plantation_category,Field classification of eucalyptus plantation use by the animal,none; occasional; regular; frequent
+pfos_serum_samples.csv,plantation_ordinal,Ordinal coding of plantation_category,0-3
+pfos_serum_samples.csv,plantation_use,Binary eucalyptus plantation use (any recorded use vs none); main model term,0; 1
+pfos_serum_samples.csv,eucalyptus_home_range_pct,Percentage of the autocorrelated kernel density (AKDE) home range in the MapBiomas forest plantation class (eucalyptus) for the sampling year (2019 map for sample 25; see mapbiomas_year); GPS period in gps_home_range_use.csv,% (0-100); NA if not GPS-tracked
+pfos_serum_samples.csv,L_PFOS_ng_g_dw,Linear PFOS in the freeze-dried serum residue,ng g-1 dry weight
+pfos_serum_samples.csv,PFOS_3m_ng_g_dw,Perfluoro-3-methylheptanesulfonate (3m-PFOS),ng g-1 dry weight
+pfos_serum_samples.csv,PFOS_4m_ng_g_dw,Perfluoro-4-methylheptanesulfonate (4m-PFOS),ng g-1 dry weight
+pfos_serum_samples.csv,PFOS_5m_ng_g_dw,Perfluoro-5-methylheptanesulfonate (5m-PFOS),ng g-1 dry weight
+pfos_serum_samples.csv,PFOS_6m_ng_g_dw,Perfluoro-6-methylheptanesulfonate (6m-PFOS; iso-PFOS),ng g-1 dry weight
+serum_water_content.csv,animal_id,Laboratory code of the aliquot (32 aliquots used for the conversion factor),text
+serum_water_content.csv,biome,Biome of capture (TB03-MG is outside the 56-sample study set),text
+serum_water_content.csv,year,Sampling year,year
+serum_water_content.csv,empty_tube_g,Mass of the empty tube,g
+serum_water_content.csv,wet_plus_tube_g,Mass of tube plus serum before freeze-drying,g
+serum_water_content.csv,dry_plus_tube_g,Mass of tube plus residue after freeze-drying,g
+isomer_reference_profiles.csv,isomer,PFOS isomer,text
+isomer_reference_profiles.csv,TPFOS_whole_mixture_pct,Composition of technical PFOS by 19F-NMR (Harada et al. 2020),% of whole mixture
+isomer_reference_profiles.csv,SRM1957_US_serum_2004_mean_ng_mL,US human serum SRM 1957 (Harada et al. 2020),ng mL-1
+isomer_reference_profiles.csv,Japanese_serum_2002_mean_ng_mL,Japanese human serum 2002 (Harada et al. 2020),ng mL-1
+gps_home_range_use.csv,sample_no,Sample number as in Table S6 (42 Cerrado samples from 31 GPS-tracked animals),1-56
+gps_home_range_use.csv,animal_id,Laboratory code of the individual,text
+gps_home_range_use.csv,sampling_date,Date of blood collection,YYYY-MM-DD
+gps_home_range_use.csv,gps_start,First GPS location of the period used for the home range,YYYY-MM-DD hh:mm (time zone as supplied by the telemetry team)
+gps_home_range_use.csv,gps_end,Last GPS location of the period used for the home range,YYYY-MM-DD hh:mm (time zone as supplied by the telemetry team)
+gps_home_range_use.csv,exposure_window,"GPS period used: pre-sampling (locations before blood collection, at least six months available) or whole monitoring (collar fitted at the blood collection, less than six months before it, or monitoring outside the sampling date)",pre-sampling / whole monitoring
+gps_home_range_use.csv,mapbiomas_year,"Year of the MapBiomas land-cover map used; the sampling year except for sample 25 (TB36-CE, 2018), which used the 2019 map",year

@@ -1,0 +1,14 @@
+property,biome,years,use_samples,use_individuals,no_use_samples,no_use_individuals
+Property 1,Cerrado,2018-2021,22,12,4,3
+Property 2,Pantanal,2014-2016,0,0,9,9
+Property 3,Cerrado,2017-2018,0,0,4,4
+Property 4,Cerrado,2017-2018,0,0,3,3
+Property 5,Cerrado,2021,0,0,3,3
+Property 6,Cerrado,2017-2018,2,2,0,0
+Property 7,Cerrado,2017-2018,0,0,2,2
+Property 8,Cerrado,2018-2019,1,1,1,1
+Property 9,Cerrado,2018,1,1,0,0
+Property 10,Cerrado,2018,0,0,1,1
+Property 11,Cerrado,2018,1,1,0,0
+Property 12,Cerrado,2019,1,1,0,0
+Property 13,Cerrado,2021,0,0,1,1

@@ -1,0 +1,12 @@
+The data files in this directory (pfos_serum_samples.csv, serum_water_content.csv,
+isomer_reference_profiles.csv, gps_home_range_use.csv, data_dictionary.csv) are
+licensed under the Creative Commons Attribution 4.0 International License (CC BY 4.0).
+
+You are free to share and adapt the data for any purpose, provided you give
+appropriate credit by citing the article and this repository (see CITATION.cff).
+
+Full legal code: https://creativecommons.org/licenses/by/4.0/legalcode
+
+The isomer reference profiles (technical PFOS, SRM 1957 and Japanese serum)
+are reproduced from Harada et al., Environ. Sci. Technol. Lett. 2020, 7, 380-385;
+cite that source when using them.

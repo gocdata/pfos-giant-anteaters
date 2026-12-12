@@ -1,0 +1,16 @@
+quantity,value
+ratio_min,0.11241638113884804
+ratio_max,0.19106074913440363
+ratio_cv_pct,11.5200142263477
+n_samples_specific,33
+n_individuals_specific,25
+change_min_pct,-26.767258796391367
+change_max_pct,24.464977913189134
+change_median_abs_pct,5.748488072683422
+water_users_pct,84.47467890692057
+water_nonusers_pct,84.82426254244325
+water_mw_p_individual_means,0.488074093165248
+specific_exp,3.7553198232123344
+specific_lo,1.6624835473046855
+specific_hi,8.48274679017136
+specific_p,0.001459614837644224

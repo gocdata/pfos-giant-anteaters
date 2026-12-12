@@ -1,0 +1,108 @@
+cff-version: 1.2.0
+message: "If you use this code or data, please cite the article (preferred-citation)."
+title: "pfos-giant-anteaters: data and R code for isomer-resolved PFOS in serum of wild giant anteaters"
+version: 1.0.0
+date-released: 2026-12-12
+license:
+  - MIT
+  - CC-BY-4.0
+repository-code: "https://github.com/gocdata/pfos-giant-anteaters"
+keywords:
+  - Stockholm Convention
+  - acceptable purpose
+  - per- and polyfluoroalkyl substances
+  - Myrmecophaga tridactyla
+  - wildlife biomonitoring
+  - sentinel species
+  - electrochemical fluorination
+  - Cerrado and Pantanal
+authors:
+  - family-names: "Oliveira-Carvalho"
+    given-names: "Gabriel"
+    affiliation: "Federal University of Rio de Janeiro (UFRJ), Carlos Chagas Filho Institute of Biophysics, Rio de Janeiro, Brazil"
+  - family-names: "Fujii"
+    given-names: "Yukiko"
+    affiliation: "Daiichi University of Pharmacy, Department of Pharmaceutical Sciences, Fukuoka, Japan"
+  - family-names: "Barizon"
+    given-names: "Robson Rolland Monticelli"
+    affiliation: "Brazilian Agricultural Research Corporation (Embrapa), Embrapa Environment, Jaguariúna, Brazil"
+  - family-names: "Torres"
+    given-names: "Fábio Barbosa Machado"
+    affiliation: "Federal University of Rio de Janeiro (UFRJ), Carlos Chagas Filho Institute of Biophysics, Rio de Janeiro, Brazil"
+  - family-names: "Rosa"
+    given-names: "André Henrique"
+    affiliation: "São Paulo State University (UNESP), Institute of Science and Technology, Department of Environmental Engineering, Sorocaba, Brazil"
+  - family-names: "Yogui"
+    given-names: "Débora Regina"
+    affiliation: "Wild Animal Conservation Institute (ICAS), Campo Grande, Brazil; Nashville Zoo at Grassmere, Nashville, United States"
+  - family-names: "Soresini"
+    given-names: "Grazielle"
+    affiliation: "Wild Animal Conservation Institute (ICAS), Campo Grande, Brazil"
+  - family-names: "Harada"
+    given-names: "Kouji H."
+    affiliation: "Kyoto Prefectural University, Laboratory of Food Hygiene and Environmental Health, Kyoto, Japan"
+  - family-names: "Kajiwara"
+    given-names: "Natsuko"
+    affiliation: "National Institute for Environmental Studies, Material Cycles Division, Tsukuba, Japan"
+  - family-names: "Kato"
+    given-names: "Yoshihisa"
+    affiliation: "University of Shizuoka, Graduate School of Pharmaceutical Sciences, Center for Pharma-Food Research (CPFR), Shizuoka, Japan"
+  - family-names: "Perry"
+    given-names: "Isabella"
+    affiliation: "The University of British Columbia Okanagan, Department of Biology, Kelowna, Canada; The Okanagan Institute for Biodiversity, Resilience, and Ecosystem Services, Kelowna, Canada"
+  - family-names: "Noonan"
+    given-names: "Michael James"
+    affiliation: "The University of British Columbia Okanagan, Department of Biology, Kelowna, Canada; The Okanagan Institute for Biodiversity, Resilience, and Ecosystem Services, Kelowna, Canada; The University of British Columbia Okanagan, Department of Computer Science, Mathematics, Physics, and Statistics, Kelowna, Canada"
+  - family-names: "Desbiez"
+    given-names: "Arnaud Léonard Jean"
+    affiliation: "Wild Animal Conservation Institute (ICAS), Campo Grande, Brazil"
+  - family-names: "Kasper"
+    given-names: "Daniele"
+    affiliation: "Federal University of Minas Gerais (UFMG), Institute of Biological Sciences, Belo Horizonte, Brazil"
+  - family-names: "Torres"
+    given-names: "João Paulo Machado"
+    affiliation: "Federal University of Rio de Janeiro (UFRJ), Carlos Chagas Filho Institute of Biophysics, Rio de Janeiro, Brazil"
+  - family-names: "Guida"
+    given-names: "Yago"
+    email: "guidays@biof.ufrj.br"
+    affiliation: "Federal University of Rio de Janeiro (UFRJ), Carlos Chagas Filho Institute of Biophysics, Rio de Janeiro, Brazil; São Paulo State University (UNESP), Institute of Science and Technology, Department of Environmental Engineering, Sorocaba, Brazil"
+preferred-citation:
+  type: article
+  title: "Isomer-Resolved Perfluorooctanesulfonate in Serum of Wild Giant Anteaters from a Major Sulfluramid-Use Region of Brazil"
+  journal: "Environmental Science & Technology Letters"
+  publisher:
+    name: "American Chemical Society"
+  doi: "10.1021/acs.estlett.6c01141"
+  authors:
+    - family-names: "Oliveira-Carvalho"
+      given-names: "Gabriel"
+    - family-names: "Fujii"
+      given-names: "Yukiko"
+    - family-names: "Barizon"
+      given-names: "Robson Rolland Monticelli"
+    - family-names: "Torres"
+      given-names: "Fábio Barbosa Machado"
+    - family-names: "Rosa"
+      given-names: "André Henrique"
+    - family-names: "Yogui"
+      given-names: "Débora Regina"
+    - family-names: "Soresini"
+      given-names: "Grazielle"
+    - family-names: "Harada"
+      given-names: "Kouji H."
+    - family-names: "Kajiwara"
+      given-names: "Natsuko"
+    - family-names: "Kato"
+      given-names: "Yoshihisa"
+    - family-names: "Perry"
+      given-names: "Isabella"
+    - family-names: "Noonan"
+      given-names: "Michael James"
+    - family-names: "Desbiez"
+      given-names: "Arnaud Léonard Jean"
+    - family-names: "Kasper"
+      given-names: "Daniele"
+    - family-names: "Torres"
+      given-names: "João Paulo Machado"
+    - family-names: "Guida"
+      given-names: "Yago"
